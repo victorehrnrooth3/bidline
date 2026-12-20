@@ -1,20 +1,28 @@
 import { Suspense } from 'react'
-import { VenueName } from '@/components/venue-name'
+import { VenueJoin } from '@/components/venue-join'
 
 /**
- * Minimal placeholder landing page (step 01, deliverable 9).
- * All queue UI, bidding, locks and admin live in steps 02–08.
+ * Landing page (step 02, deliverable 5): venue name + one-line pitch +
+ * the join form. The venue row is read at request time on the server, so it
+ * sits in a <Suspense> boundary (cacheComponents is enabled).
  */
 export default function Home() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-zinc-50 p-8 text-center dark:bg-black">
-      <h1 className="text-4xl font-semibold tracking-tight text-black dark:text-zinc-50">
-        Bidline
-      </h1>
+    <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center gap-8 p-6">
+      <header className="text-center">
+        <h1 className="text-4xl font-semibold tracking-tight text-black dark:text-zinc-50">
+          Bidline
+        </h1>
+        <p className="mt-2 text-zinc-600 dark:text-zinc-400">
+          Join the queue — and bid to move up.
+        </p>
+      </header>
       <Suspense
-        fallback={<p className="text-lg text-zinc-500">Bidline — loading…</p>}
+        fallback={
+          <p className="text-center text-zinc-500">Loading the queue…</p>
+        }
       >
-        <VenueName />
+        <VenueJoin />
       </Suspense>
     </main>
   )
