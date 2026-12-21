@@ -53,3 +53,13 @@ developed locally; hosting is deferred (MASTER.md §9).
 ## Out of scope
 
 - All queue UI, bidding, locks, notifications, admin, seating (steps 02–08).
+
+## Deviation from plan in production
+
+Recorded after execution (source: the step-01 execution session). The plan above is unchanged.
+
+- `@types/node` aligned to v24 — vitest 5 requires `^22 || >=24`; matches the Node 24 runtime.
+- `SUPABASE_SERVICE_ROLE_KEY` added to `.env.local.example` — the step's env list omitted it, but deliverable 8's service-role client needs it.
+- Next 16 `cacheComponents` mode (enabled by the scaffold) shaped the implementation: async `cookies()` in the server client, the DB read wrapped in `<Suspense>`, and `next/headers` loaded via dynamic import in `src/lib/supabase.ts`.
+- Env var renamed `NEXT_PUBLIC_SUPABASE_ANON_KEY` → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` during execution (user-approved): Supabase's publishable key was empirically confirmed to map to the same `anon` role. The rename was applied to the code and to this document.
+- `scripts/verify-step01.mjs` added (verification tooling, not a feature).

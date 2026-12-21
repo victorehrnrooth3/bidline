@@ -39,3 +39,12 @@ the queue re-rank live, and leave the queue.
 - Next lock, accept/reject, notifications (step 04), admin UI (step 05), email/SMS outbox
   (step 06), wait credits (step 07), tables (step 08).
 - Real payments — bids are pledges (MASTER.md §12).
+
+## Deviation from plan in production
+
+Recorded after execution (source: the step-03 execution session; its final report listed these explicitly). The plan above is unchanged.
+
+- `leave_queue` also purges the entry's `entry_contacts` (and `notification_outbox`) rows per MASTER.md §8 — deliverable 4 only specified `status = 'left'`.
+- Error behavior is asymmetric by design: `increment_bid` raises on non-`waiting` entries, while `leave_queue` is an idempotent no-op. (Its parameter is named `p_entry_id` to avoid a plpgsql column-name collision.)
+- `venues` was added to the Realtime publication plus a `venues` subscription on the waiting screen, so config edits (e.g. `bidIncrementsCents`) update the bid buttons live (acceptance criterion 1).
+- Cross-reference (introduced in step 04): bids and leaves go through `POST /api/bid` / `POST /api/leave` instead of browser-direct RPC calls.

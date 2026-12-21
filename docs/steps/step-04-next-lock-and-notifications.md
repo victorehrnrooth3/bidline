@@ -53,3 +53,15 @@ Tables mode and email/SMS arrive in steps 08 and 06; admin actions in step 05.
 - Admin UI (step 05) — seating handover is tested via reject/leave and SQL-simulated status
   changes in this step.
 - Email/SMS outbox (step 06), wait credits (step 07), tables mode & multi-lock (step 08).
+
+## Deviation from plan in production
+
+Recorded after execution (source: the step-04 execution session; its summary listed these explicitly). The plan above is unchanged.
+
+- **Mutation refactor (user-approved):** guest mutations (join, bid, leave, accept, reject) moved behind same-origin `/api/*` route handlers that call the RPCs server-side and invoke the refresh in-process before responding; reads and realtime stay browser-direct. This changes the client behavior described in steps 02–03.
+- The handover refresh is triggered by the routes after the RPC completes, not from inside the Postgres RPC.
+- **The 15–30 s scheduled call (deliverable 2) was never wired** — no pg_cron or external scheduler was configured. In production the auto-lock fires only on mutation paths (join/bid/leave/reject/admin actions); the scheduled route exists and is `CRON_SECRET`-protected but unused. Still unconfigured as of step 06.
+- `reject_spot` / `leave_queue` also purge the entry's `notification_outbox` rows (the outbox feature itself arrives in step 06; the table exists since step 01).
+- Exactly-once in-app/browser notifications are implemented via the notified `locked_at` recorded in `localStorage`.
+- Parked for step 09 (pre-existing exposure, unchanged): entry ids are public, so the guest RPCs (`accept_spot`, `reject_spot`, `leave_queue`, `increment_bid`) are callable on any entry id; only the lock write (`lock_next_entry`) is restricted to `service_role`.
+- Naming note: the dashboard's "secret key" (`sb_secret_...`) is the renamed legacy service-role key; the env var keeps the name `SUPABASE_SERVICE_ROLE_KEY`.

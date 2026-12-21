@@ -58,3 +58,14 @@ every close. (MASTER.md §7, §8, §11.)
 
 - Email/SMS outbox (step 06), wait-credit ranking effects (step 07), tables management &
   tables-mode manual lock (step 08).
+
+## Deviation from plan in production
+
+Recorded after execution (source: the step-05 execution session, including the post-step mode-switch discussion). The plan above is unchanged.
+
+- **MASTER.md §3 mode-switch semantics are not implemented** — deferred to step 08 per this step's "storing the config now is enough". Saving the config does not release locks, clear table assignments, reset tables, or trigger a refresh; switching `tables` → `simple` leaves entries unlocked until the next queue mutation. The user agreed to hold off; the switch-timing detail (refresh immediately at switch vs. on the next tick) is an open decision for step 08.
+- The shared `purge_entry_data` helper also deletes `notification_outbox` rows — deliverable 5 mentions only `entry_contacts`. (This anticipated step 06's deliverable 5, making it a no-op there.)
+- `admin_manual_lock` originally returned `true` even when re-locking the already-locked entry (idempotent no-op); step 06 re-created it to return `true` only on a new acquisition (see step-06 notes) — the plan text above still describes the old semantics.
+- The step-04 cron backstop was discovered never to have been configured (found when a mode switch made auto-lock appear broken); auto-lock fires only on mutation paths.
+- These step-05 changes were left uncommitted in the working tree (steps 02–04 were committed together as `cb48abc`).
+- Lint: the new `react-hooks` rules flag `setState`-in-effect in `admin-panel.tsx` (and pre-existing step-02 files); left unfixed as out of scope.

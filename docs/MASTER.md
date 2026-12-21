@@ -1,6 +1,6 @@
 # Bidline — Master Document
 
-> **Status:** Proposal v0.4 — under review. No code has been written yet.
+> **Status:** Plan v0.4 — steps 01–06 executed and verified (local dev + cloud Supabase project); steps 07–09 remain. Deviations from this plan are recorded inline below and in each step file's "Deviation from plan in production" section.
 > **How development works:** the effort is split into discrete steps (`docs/steps/`).
 > To execute a step, feed the agent **this file + the step file + the word `execute`**.
 > The agent reads both, implements exactly the step's deliverables, verifies its acceptance
@@ -60,6 +60,7 @@ remove, manual lock, tables).
 - **Simple mode:** no tables. Exactly **one** lock at a time. Whenever no waiting entry is
   locked and waiting entries exist, the top-ranked entry is locked automatically (the "hit #1 →
   locked" rule). Admin seats parties manually.
+  - **Deviation from plan in production:** the auto-lock refresh runs on queue mutations only (join/bid/leave/reject/admin actions) — the 15–30 s scheduled backstop (step 04) was never configured, so the "whenever" rule is enforced at mutation time, not continuously. Still unconfigured as of step 06. Details: `docs/steps/step-04-next-lock-and-notifications.md`.
 - **Tables mode:** admin manages tables (§5). **No auto-lock on rank.** Locks are created only
   by (a) a table-free event triggering auto-assignment, or (b) admin manual lock. Multiple
   concurrent locks allowed — each locked entry has an assigned table (`reserved`).
@@ -69,6 +70,7 @@ remove, manual lock, tables).
   assignment run.
 - **Mode switch:** switching `venueMode` releases all locks, clears table assignments and
   resets all tables to `free` (admin confirms in a dialog). Proposed default — flag if unwanted.
+  - **Deviation from plan in production:** not implemented — deferred to step 08 (per step 05's "storing the config now is enough"). Saving the config releases no locks, clears no assignments, resets no tables and triggers no refresh; switching `tables` → `simple` leaves entries unlocked until the next queue mutation. Open for step 08: whether the refresh fires immediately at switch time or on the next tick. Details: `docs/steps/step-05-admin-panel.md`.
 - The lock is only ever set **server-side** via the lock-refresh/assignment routines, never from
   client code.
 
@@ -376,6 +378,8 @@ docs/
 To execute a step: send the agent **MASTER.md + the step file + `execute`**. The agent must:
 read both files, confirm the "Depends on" items exist, implement exactly the deliverables (no
 more, no less), run the acceptance criteria, report results and deviations, and stop.
+
+> **Deviation from plan in production:** for steps 01–06 the agent reported results and deviations in chat and commit messages; they were persisted to the docs only retroactively (2026-12-21) — each step file now ends with a "Deviation from plan in production" section.
 
 Every step file follows this template: **Goal** / **Depends on** / **Deliverables** /
 **Acceptance criteria** / **Out of scope**.

@@ -20,11 +20,12 @@
  * here, which also throws if this module ever reaches a browser bundle.
  *
  * Step 06 hooks the outbox enqueue onto `newlyLocked` (exactly once per
- * lock acquisition); step 08 adds the tables-mode assignment run next to
- * this module.
+ * lock acquisition — implemented below); step 08 adds the tables-mode
+ * assignment run next to this module.
  */
 
 import { rankEntries, selectLockCandidate } from './ranking'
+import { enqueueNextNotifications } from './outbox'
 import { createServiceRoleSupabaseClient } from './supabase'
 import type { QueueEntry, Venue } from './types'
 
@@ -95,7 +96,20 @@ export async function refreshNextLock(): Promise<RefreshNextResult> {
     throw new Error(`refresh-next: lock_next_entry failed: ${lockError.message}`)
   }
 
-  return didLock === true
-    ? { lockedEntryId: candidate.id, newlyLocked: true }
-    : { lockedEntryId: null, newlyLocked: false }
+  if (didLock === true) {
+    // Step 06: enqueue the email/SMS outbox notifications for the newly
+    // locked entry — exactly once per lock acquisition, because
+    // lock_next_entry returns true only for the call that acquired the lock
+    // (re-runs no-op inside the transaction). A notification failure must
+    // not fail the refresh itself — the lock already happened — so log and
+    // continue (the in-app/realtime notification is unaffected).
+    try {
+      await enqueueNextNotifications(supabase, venue, candidate.id)
+    } catch (error) {
+      console.error('refresh-next: outbox enqueue failed:', error)
+    }
+    return { lockedEntryId: candidate.id, newlyLocked: true }
+  }
+
+  return { lockedEntryId: null, newlyLocked: false }
 }

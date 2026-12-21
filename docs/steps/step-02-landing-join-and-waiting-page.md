@@ -64,3 +64,10 @@ correctly-ranked queue with display names (duplicates disambiguated) and party s
 
 - Bidding (step 03), next lock & accept/reject (step 04), admin (step 05), email/SMS
   notifications (step 06), wait credits (step 07), tables (step 08).
+
+## Deviation from plan in production
+
+Recorded after execution (source: the step-02 execution session). The plan above is unchanged.
+
+- `supabase/step-02-join-queue.sql` also adds `queue_entries` to the Supabase Realtime publication — required for the live-queue subscription in deliverable 7; the plan did not mention the publication change.
+- Cross-reference (introduced in step 04, see that step's notes): joins no longer call `join_queue` browser-direct as described in deliverable 5 — they go through `POST /api/join`, which calls the RPC server-side and then runs the lock refresh in-process.

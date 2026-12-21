@@ -90,3 +90,43 @@ export interface RankedEntry extends QueueEntry {
   /** cash_bid_cents + waitCreditsCents — ranking key for non-locked entries. */
   effectiveBidCents: number
 }
+
+/**
+ * Admin queue-overview row (step 05, deliverable 3): a queue entry plus its
+ * ranked position (null for closed entries) and its MASKED contact
+ * (src/lib/notifications.ts). The full contact is never sent to the admin
+ * client except via the click-to-reveal route (MASTER.md §8).
+ */
+export interface AdminEntry extends QueueEntry {
+  position: number | null
+  contact: {
+    email: string | null
+    phone: string | null
+  }
+}
+
+/**
+ * Admin outbox row (step 06, deliverable 4): a notification_outbox row with
+ * the recipient ALREADY MASKED server-side (src/lib/notifications.ts) — the
+ * full email/phone never leaves the server (MASTER.md §8).
+ */
+export interface AdminOutboxMessage {
+  id: string
+  channel: OutboxChannel
+  /** Masked recipient (j•••@domain.tld / +•• ••• •• 45). */
+  recipient: string
+  rendered_text: string
+  status: OutboxStatus
+  created_at: string
+}
+
+/** Response of GET /api/admin/state (step 05, extended step 06). */
+export interface AdminState {
+  venue: Pick<Venue, 'id' | 'name' | 'config'>
+  entries: AdminEntry[]
+  /** Recent outbox messages, newest first, recipients masked (step 06). */
+  outbox: AdminOutboxMessage[]
+}
+
+/** Admin queue actions (step 05, deliverable 4) — POST /api/admin/action. */
+export type AdminAction = 'seat' | 'remove' | 'skip-next' | 'lock' | 'reset'
