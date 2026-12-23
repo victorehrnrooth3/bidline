@@ -1,6 +1,6 @@
 # Bidline — Master Document
 
-> **Status:** Plan v0.4 — steps 01–06 executed and verified (local dev + cloud Supabase project); steps 07–09 remain. Deviations from this plan are recorded inline below and in each step file's "Deviation from plan in production" section.
+> **Status:** Plan v0.4 — steps 01–07 executed and verified (local dev + cloud Supabase project); steps 08–09 remain. Deviations from this plan are recorded inline below and in each step file's "Deviation from plan in production" section.
 > **How development works:** the effort is split into discrete steps (`docs/steps/`).
 > To execute a step, feed the agent **this file + the step file + the word `execute`**.
 > The agent reads both, implements exactly the step's deliverables, verifies its acceptance

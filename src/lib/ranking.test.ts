@@ -113,7 +113,7 @@ describe('rankEntries', () => {
     ])
   })
 
-  it('sets effective bid = cash + credits (credits are 0 until step 07)', () => {
+  it('sets effective bid = cash + credits (0 while the waiter is disabled)', () => {
     const e = entry({ cash_bid_cents: 250 })
     const [ranked] = rankEntries([e], config, now)
 
@@ -247,5 +247,142 @@ describe('rankEntries', () => {
 
     const candidate = selectLockCandidate(rankEntries([later, earlier], config, now))
     expect(candidate?.id).toBe('earlier')
+  })
+})
+
+// --- Step 07 (wait credits, MASTER.md §6) -----------------------------------
+
+// The acceptance-criteria config: waiter enabled, grace 20 min, 50 cents per
+// 10 min, cap 300 cents.
+const waiterConfig: VenueConfig = { ...config, waiterEnabled: true }
+
+describe('computeWaitCreditsCents (step 07)', () => {
+  it('returns 0 when the waiter is disabled, however long the wait', () => {
+    const e = entry({ joined_at: '2025-01-01T09:00:00.000Z' })
+    expect(computeWaitCreditsCents(e, config, now)).toBe(0)
+  })
+
+  it('returns 0 within the grace period, including exactly at its edge', () => {
+    const insideGrace = entry({ joined_at: '2025-01-01T12:25:00.000Z' }) // 15 min
+    const atGraceEdge = entry({ joined_at: '2025-01-01T12:20:00.000Z' }) // 20 min
+    expect(computeWaitCreditsCents(insideGrace, waiterConfig, now)).toBe(0)
+    expect(computeWaitCreditsCents(atGraceEdge, waiterConfig, now)).toBe(0)
+  })
+
+  it('applies floor behavior at exact interval boundaries', () => {
+    // grace 20, interval 10, amount 50; now = 12:40.
+    const waited29 = entry({ joined_at: '2025-01-01T12:11:00.000Z' }) // billable 9
+    const waited30 = entry({ joined_at: '2025-01-01T12:10:00.000Z' }) // billable 10
+    const waited39 = entry({ joined_at: '2025-01-01T12:01:00.000Z' }) // billable 19
+    const waited40 = entry({ joined_at: '2025-01-01T12:00:00.000Z' }) // billable 20
+    expect(computeWaitCreditsCents(waited29, waiterConfig, now)).toBe(0)
+    expect(computeWaitCreditsCents(waited30, waiterConfig, now)).toBe(50)
+    expect(computeWaitCreditsCents(waited39, waiterConfig, now)).toBe(50)
+    expect(computeWaitCreditsCents(waited40, waiterConfig, now)).toBe(100)
+  })
+
+  it('acceptance: 45 minutes waiting → exactly €1.00 (100 cents)', () => {
+    const e = entry({ joined_at: '2025-01-01T11:55:00.000Z' }) // billable 25 → 2 intervals
+    expect(computeWaitCreditsCents(e, waiterConfig, now)).toBe(100)
+  })
+
+  it('applies the cap (acceptance: 200 minutes → €3.00 cap, not €9.00)', () => {
+    const e = entry({ joined_at: '2025-01-01T09:20:00.000Z' }) // billable 180 → 18 × 50 = 900
+    expect(computeWaitCreditsCents(e, waiterConfig, now)).toBe(300)
+  })
+
+  it('treats a null cap as uncapped', () => {
+    const e = entry({ joined_at: '2025-01-01T09:20:00.000Z' })
+    const uncapped: VenueConfig = { ...waiterConfig, maxCreditsCents: null }
+    expect(computeWaitCreditsCents(e, uncapped, now)).toBe(900)
+  })
+
+  it('returns 0 when now is before joined_at (clock skew)', () => {
+    const e = entry({ joined_at: '2025-01-01T13:00:00.000Z' })
+    expect(computeWaitCreditsCents(e, waiterConfig, now)).toBe(0)
+  })
+
+  it('applies config changes retroactively — credits are computed, never stored', () => {
+    const e = entry({ joined_at: '2025-01-01T11:55:00.000Z' })
+    expect(computeWaitCreditsCents(e, config, now)).toBe(0)
+    expect(computeWaitCreditsCents(e, waiterConfig, now)).toBe(100)
+    // A harsher config retroactively lowers the same entry's credits.
+    const harsher: VenueConfig = { ...waiterConfig, creditAmountCents: 10 }
+    expect(computeWaitCreditsCents(e, harsher, now)).toBe(20)
+  })
+})
+
+describe('rankEntries with wait credits (step 07)', () => {
+  it('ranks by cash + credits for non-locked entries', () => {
+    const longWaiter = entry({
+      id: 'long-waiter',
+      cash_bid_cents: 0,
+      joined_at: '2025-01-01T11:55:00.000Z', // credits 100
+    })
+    const cashBidder = entry({
+      id: 'cash-bidder',
+      cash_bid_cents: 50,
+      joined_at: '2025-01-01T12:35:00.000Z', // credits 0
+    })
+
+    const ranked = rankEntries([cashBidder, longWaiter], waiterConfig, now)
+
+    expect(ranked.map((e) => e.id)).toEqual(['long-waiter', 'cash-bidder'])
+    expect(ranked[0].effectiveBidCents).toBe(100)
+    expect(ranked[1].effectiveBidCents).toBe(50)
+  })
+
+  it('still breaks effective-bid ties (cash + credits) by joined-at ascending', () => {
+    const earlier = entry({
+      id: 'earlier',
+      cash_bid_cents: 100,
+      joined_at: '2025-01-01T11:40:00.000Z', // credits 200 → effective 300
+    })
+    const later = entry({
+      id: 'later',
+      cash_bid_cents: 300,
+      joined_at: '2025-01-01T12:30:00.000Z', // credits 0 → effective 300
+    })
+
+    const ranked = rankEntries([later, earlier], waiterConfig, now)
+
+    expect(ranked[0].effectiveBidCents).toBe(300)
+    expect(ranked[1].effectiveBidCents).toBe(300)
+    expect(ranked.map((e) => e.id)).toEqual(['earlier', 'later'])
+  })
+
+  it('a locked entry stays #1 even when another entry\'s credits exceed its effective bid', () => {
+    const locked = entry({
+      id: 'locked',
+      cash_bid_cents: 0,
+      joined_at: '2025-01-01T12:35:00.000Z', // credits 0 → effective 0
+      locked_next: true,
+      locked_at: '2025-01-01T12:05:00.000Z',
+    })
+    const creditRich = entry({
+      id: 'credit-rich',
+      cash_bid_cents: 0,
+      joined_at: '2025-01-01T09:20:00.000Z', // credits 300 (capped) → effective 300
+    })
+
+    const ranked = rankEntries([creditRich, locked], waiterConfig, now)
+
+    expect(ranked[0].id).toBe('locked')
+    expect(ranked[0].position).toBe(1)
+    expect(ranked[1].id).toBe('credit-rich')
+    expect(ranked[1].effectiveBidCents).toBeGreaterThan(
+      ranked[0].effectiveBidCents,
+    )
+  })
+
+  it('with waiterEnabled = false, ranking is identical to pre-step-07 behavior', () => {
+    const a = entry({ id: 'a', cash_bid_cents: 100, joined_at: '2025-01-01T11:00:00.000Z' })
+    const b = entry({ id: 'b', cash_bid_cents: 100, joined_at: '2025-01-01T12:00:00.000Z' })
+    const c = entry({ id: 'c', cash_bid_cents: 500, joined_at: '2025-01-01T12:30:00.000Z' })
+
+    const ranked = rankEntries([a, b, c], config, now)
+
+    expect(ranked.every((e) => e.waitCreditsCents === 0)).toBe(true)
+    expect(ranked.map((e) => e.id)).toEqual(['c', 'a', 'b'])
   })
 })

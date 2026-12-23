@@ -45,3 +45,28 @@ step 05).
 
 - Tables mode (step 08) — but note credits feed the ranking used by seating assignment there.
 - Payments, real notification providers, multi-venue.
+
+## Deviation from plan in production
+
+Recorded after execution (source: the step-07 execution session). The plan above is unchanged.
+
+- Deliverable 1 names the function `computeWaitCredits`; the implementation keeps the existing
+  stub name `computeWaitCreditsCents` (already wired into `rankEntries`, the lock-refresh path
+  and the step-02 tests) — same signature and semantics, no rename.
+- Deliverable 4 says "keep/confirm" the 30-second re-rank interval, but no such interval existed
+  after step 06 (ranking only re-ran on realtime fetches). It was added in `queue-view.tsx` per
+  MASTER.md §6 ("clients re-run ranking every 30 s"), with the initial `now` set in the async
+  fetch callback to satisfy the react-hooks/set-state-in-effect lint rule.
+- The admin queue table's Bid column still renders cash only (positions do include credits via
+  `rankEntries` in `GET /api/admin/state`); rendering the cash/credits split there was not part
+  of this step's deliverables — flagged as step 08/09 polish.
+- Verification: `npm test` 81/81 (69 baseline + 12 new), `npx tsc --noEmit` clean, dev server
+  serves `/`, `/waiting`, `/admin` with 200s. Live acceptance run against the cloud project with
+  3 test guests joined via the public API — 30/30 Playwright checks (within-grace rendering
+  identical to step 06; grey + clock credits; tooltip hover/click/tap-elsewhere dismiss; own-entry
+  inline breakdown; 30 s live drift €1.00 → €1.50 with no reload or mutation; locked entry stays
+  #1; mobile tap/dismiss; admin preview line). Test entries removed afterward, queue verified
+  empty. `next build` not run (dev server in use; both share `.next`).
+- Lint note: `npm run lint` still reports the 7 pre-existing errors in `admin-panel.tsx` /
+  `venue-join.tsx` / `waiting-screen.tsx` (react-hooks rules, present since earlier steps); all
+  step-07 files are lint-clean.

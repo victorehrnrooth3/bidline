@@ -8,7 +8,8 @@ import {
   formatCentsAsEurosInput,
   parseEurosToCents,
 } from '@/lib/config'
-import type { Venue, VenueConfig } from '@/lib/types'
+import { computeWaitCreditsCents } from '@/lib/ranking'
+import type { QueueEntry, Venue, VenueConfig } from '@/lib/types'
 
 /**
  * Config editing (step 05, deliverable 2) — every MASTER.md §11 parameter:
@@ -74,6 +75,71 @@ function stateFromVenue(venue: Pick<Venue, 'name' | 'config'>): ConfigFormState 
 function parseIntInput(value: string): number {
   const trimmed = value.trim()
   return trimmed === '' ? NaN : Number(trimmed)
+}
+
+/** Sample wait for the live wait-credit preview (step 07, deliverable 5). */
+const PREVIEW_WAITED_MINUTES = 45
+const PREVIEW_JOINED_AT_MS = Date.parse('2025-01-01T12:00:00.000Z')
+
+/**
+ * Live preview line for the wait-credit section (step 07, deliverable 5),
+ * computed from the CURRENT form values via the same pure function that
+ * ranks the queue (src/lib/ranking.ts). Fixed reference timestamps keep
+ * the render deterministic — no wall-clock read during render. Returns
+ * null while the form values are not (yet) valid; a disabled waiter gets
+ * an explicit note.
+ */
+function waitCreditPreview(
+  form: ConfigFormState,
+  baseConfig: VenueConfig,
+): string | null {
+  if (!form.waiterEnabled) {
+    return 'Wait credits are disabled — no credits accrue.'
+  }
+  const gracePeriodMinutes = parseIntInput(form.gracePeriodMinutes)
+  const creditIntervalMinutes = parseIntInput(form.creditIntervalMinutes)
+  const creditAmountCents = parseEurosToCents(form.creditAmountEuros)
+  const maxCreditsCents = form.noCap
+    ? null
+    : parseEurosToCents(form.maxCreditsEuros)
+  if (
+    !Number.isInteger(gracePeriodMinutes) ||
+    gracePeriodMinutes < 0 ||
+    !Number.isInteger(creditIntervalMinutes) ||
+    creditIntervalMinutes < 1 ||
+    creditAmountCents === null ||
+    (!form.noCap && maxCreditsCents === null)
+  ) {
+    return null
+  }
+  const config: VenueConfig = {
+    ...baseConfig,
+    waiterEnabled: true,
+    gracePeriodMinutes,
+    creditIntervalMinutes,
+    creditAmountCents,
+    maxCreditsCents,
+  }
+  const previewEntry: QueueEntry = {
+    id: 'preview',
+    venue_id: 'preview',
+    first_name: 'Preview',
+    display_name: 'Preview',
+    party_size: 1,
+    cash_bid_cents: 0,
+    joined_at: new Date(PREVIEW_JOINED_AT_MS).toISOString(),
+    status: 'waiting',
+    locked_next: false,
+    locked_at: null,
+    accepted_at: null,
+    assigned_table_id: null,
+  }
+  const credits = computeWaitCreditsCents(
+    previewEntry,
+    config,
+    new Date(PREVIEW_JOINED_AT_MS + PREVIEW_WAITED_MINUTES * 60_000),
+  )
+  return `A guest waiting ${PREVIEW_WAITED_MINUTES} minutes would have €${formatCentsAsEurosInput(credits)} in credits.`
 }
 
 type BuildResult =
@@ -160,6 +226,10 @@ export function AdminConfigForm({
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+
+  // Step 07, deliverable 5: live preview computed from the current form
+  // values (null while they are invalid).
+  const creditPreview = waitCreditPreview(form, venue.config)
 
   function update<K extends keyof ConfigFormState>(
     key: K,
@@ -411,9 +481,14 @@ export function AdminConfigForm({
             </div>
           </div>
           <p className={helpClass}>
-            Wait-credit ranking effects arrive in step 07; the values are
-            stored now.
+            Credits accrue automatically while guests wait and count toward
+            their queue position (MASTER.md §6). Config changes apply
+            retroactively.
           </p>
+          {/* Step 07, deliverable 5: live preview from the current form
+              values, e.g. "A guest waiting 45 minutes would have €1.00 in
+              credits." */}
+          {creditPreview && <p className={helpClass}>{creditPreview}</p>}
         </fieldset>
 
         <label className="flex items-center gap-2 text-sm">

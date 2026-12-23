@@ -2,26 +2,46 @@
  * Queue ranking (MASTER.md §4) — pure functions: no side effects, no DB
  * calls, `now` injected. All money math in integer cents.
  *
- * Implemented in step 02. Wait credits (MASTER.md §6) arrive in step 07 and
- * slot in via computeWaitCreditsCents() below — rankEntries already threads
- * `config` and `now` through, so nothing else changes then.
+ * Implemented in step 02; wait credits (MASTER.md §6) arrived in step 07 via
+ * computeWaitCreditsCents() below — rankEntries threads `config` and `now`
+ * through, so credits feed every ranking consumer (guest queue view, admin
+ * state route, server-side lock refresh) with no other changes.
  */
 
 import type { QueueEntry, RankedEntry, VenueConfig } from './types'
 
 /**
- * Accrued wait credits in cents for one entry (MASTER.md §6).
+ * Accrued wait credits in cents for one entry (MASTER.md §6, step 07):
  *
- * Step 02: credits are not active yet — always 0, so effective bid equals
- * cash bid. Step 07 implements the grace-period / interval / cap formula
- * here (config.waiterEnabled etc. are already passed in).
+ *   waitedMinutes   = floor((now - joinedAt) / 60000)
+ *   billableMinutes = max(0, waitedMinutes - gracePeriodMinutes)
+ *   credits         = min(floor(billableMinutes / creditIntervalMinutes)
+ *                           * creditAmountCents,
+ *                         maxCreditsCents ?? infinity)
+ *   if !waiterEnabled: credits = 0
+ *
+ * Credits are computed, never stored — config changes apply retroactively
+ * and leaving/rejoining resets them (a new joined_at). Clock skew (now
+ * before joined_at) yields a negative waitedMinutes, clamped to 0 credits
+ * by the billableMinutes floor.
  */
 export function computeWaitCreditsCents(
-  _entry: QueueEntry,
-  _config: VenueConfig,
-  _now: Date,
+  entry: QueueEntry,
+  config: VenueConfig,
+  now: Date,
 ): number {
-  return 0
+  if (!config.waiterEnabled) return 0
+  const waitedMinutes = Math.floor(
+    (now.getTime() - new Date(entry.joined_at).getTime()) / 60_000,
+  )
+  const billableMinutes = Math.max(
+    0,
+    waitedMinutes - config.gracePeriodMinutes,
+  )
+  const accrued =
+    Math.floor(billableMinutes / config.creditIntervalMinutes) *
+    config.creditAmountCents
+  return Math.min(accrued, config.maxCreditsCents ?? Number.POSITIVE_INFINITY)
 }
 
 /**

@@ -65,6 +65,23 @@ function formatJoinedAt(iso: string): string {
   })
 }
 
+/** Small clock icon marking the wait-credits portion (MASTER.md §6). */
+function ClockIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      className="h-3 w-3 shrink-0 self-center"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.5V8l2.5 1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 /** Parse an /api/* JSON response body; null when absent or malformed. */
 async function readApiError(response: Response): Promise<string | null> {
   const body = (await response.json().catch(() => null)) as {
@@ -79,8 +96,7 @@ async function readApiError(response: Response): Promise<string | null> {
  * queue_entries (which contains no PII, MASTER.md §8), ranked per §4.
  * Renders position, display name, party size, cash bid in green, joined-at
  * (HH:MM), and — from step 04 — a distinct "Next" badge on the locked
- * entry. Only status = 'waiting' entries. Credits rendering arrives in
- * step 07.
+ * entry. Only status = 'waiting' entries.
  *
  * Own-entry highlight is local-only (localStorage id match): ring +
  * background + a "You" label. If the own entry is no longer waiting (stale
@@ -104,6 +120,18 @@ async function readApiError(response: Response): Promise<string | null> {
  *   denied/unavailable). The notified locked_at is recorded in
  *   localStorage, so re-renders, reconnects and realtime replays never
  *   duplicate a notification.
+ *
+ * Step 07 additions (wait credits, MASTER.md §6):
+ * - rankEntries now ranks non-locked entries by cash + wait credits
+ *   (computeWaitCreditsCents in src/lib/ranking.ts); locked entries stay
+ *   on top regardless of credits.
+ * - Each row renders the cash portion green and the credits portion grey
+ *   with a clock icon, shown only when credits > 0. No permanent legend:
+ *   the breakdown appears in a tooltip on the amount — hover on PC, tap
+ *   to open on mobile, tapping anywhere else dismisses it. The own entry
+ *   always shows the full breakdown inline instead.
+ * - A 30 s clock re-runs rankEntries with a fresh `now`, so credits
+ *   accrue and positions drift live between realtime events.
  */
 export function QueueView({ ownEntryId }: QueueViewProps) {
   const router = useRouter()
@@ -127,6 +155,20 @@ export function QueueView({ ownEntryId }: QueueViewProps) {
   )
   const notificationPermission = permissionOverride ?? livePermission
 
+  // Step 07, deliverable 4: a 30 s clock re-runs rankEntries with a fresh
+  // `now` so wait credits accrue and positions drift live between realtime
+  // events (MASTER.md §6). Set from the async load callback and the
+  // interval below, never read during render.
+  const [now, setNow] = useState<Date | null>(null)
+
+  // Step 07, deliverable 3: credit-breakdown tooltip state. Hover (PC)
+  // sets hoveredTooltipId; click/tap toggles pinnedTooltipId; the open
+  // tooltip is pinned ?? hovered, so at most one is open at a time.
+  // Tap-elsewhere dismisses the pinned tooltip (document listener below).
+  const [hoveredTooltipId, setHoveredTooltipId] = useState<string | null>(null)
+  const [pinnedTooltipId, setPinnedTooltipId] = useState<string | null>(null)
+  const openTooltipId = pinnedTooltipId ?? hoveredTooltipId
+
   useEffect(() => {
     const supabase = createBrowserSupabaseClient()
     let cancelled = false
@@ -147,6 +189,10 @@ export function QueueView({ ownEntryId }: QueueViewProps) {
         return
       }
       setVenue(venueData)
+      // Step 07: refresh the ranking clock on every fetch (initial +
+      // realtime); the 30 s interval below covers the time between fetches.
+      // Set here in the async callback, not synchronously in the effect.
+      setNow(new Date())
 
       const { data, error: queueError } = await supabase
         .from('queue_entries')
@@ -242,6 +288,28 @@ export function QueueView({ ownEntryId }: QueueViewProps) {
     const timer = setTimeout(() => setBannerVisible(false), 10_000)
     return () => clearTimeout(timer)
   }, [bannerVisible])
+
+  // Step 07, deliverable 4: the 30 s re-rank clock (state above). The
+  // initial `now` is set by the first load() fetch; this interval keeps it
+  // fresh between fetches so credits accrue and positions drift live.
+  useEffect(() => {
+    const interval = setInterval(() => setNow(new Date()), 30_000)
+    return () => clearInterval(interval)
+  }, [])
+
+  // Step 07, deliverable 3: tapping anywhere outside the amount wrapper
+  // dismisses the pinned tooltip (mobile). Clicks inside the wrapper are
+  // left to the trigger button's own toggle.
+  useEffect(() => {
+    if (pinnedTooltipId === null) return
+    function onDocumentClick(event: MouseEvent) {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('[data-credit-tooltip]')) return
+      setPinnedTooltipId(null)
+    }
+    document.addEventListener('click', onDocumentClick)
+    return () => document.removeEventListener('click', onDocumentClick)
+  }, [pinnedTooltipId])
 
   /**
    * Bid (step 03, deliverables 1–2; step 04 route refactor): POSTs to
@@ -385,9 +453,9 @@ export function QueueView({ ownEntryId }: QueueViewProps) {
     )
   }
 
-  if (!venue) return null
+  if (!venue || !now) return null
 
-  const ranked = rankEntries(entries, venue.config, new Date())
+  const ranked = rankEntries(entries, venue.config, now)
   const own = ranked.find((entry) => entry.id === ownEntryId)
 
   if (ranked.length === 0) {
@@ -427,6 +495,17 @@ export function QueueView({ ownEntryId }: QueueViewProps) {
               {formatEuros(own.cash_bid_cents)}
             </span>{' '}
             bid
+            {/* Step 07, deliverable 3: the own entry always shows the full
+                breakdown inline — no tooltip required. */}
+            {own.waitCreditsCents > 0 && (
+              <>
+                {' + '}
+                <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400">
+                  <ClockIcon />
+                  {formatEuros(own.waitCreditsCents)} wait credits
+                </span>
+              </>
+            )}
           </p>
           <p className="text-center text-sm text-zinc-500">
             ({own.display_name}, party of {own.party_size})
@@ -550,9 +629,72 @@ export function QueueView({ ownEntryId }: QueueViewProps) {
                     </span>
                   )}
                 </span>
-                <span className="text-sm font-medium text-green-600 dark:text-green-400">
-                  {formatEuros(entry.cash_bid_cents)}
-                </span>
+                {/* Step 07, deliverable 3 (MASTER.md §6): cash portion
+                    green; credits portion grey with a clock icon, shown
+                    only when credits > 0. No permanent legend — the
+                    breakdown is a tooltip on the amount (hover on PC;
+                    tap opens on mobile, tapping elsewhere dismisses).
+                    The own entry always shows the full breakdown inline.
+                    With credits = 0 every variant renders exactly as
+                    before step 07. */}
+                {isOwn ? (
+                  entry.waitCreditsCents > 0 ? (
+                    <span className="text-right text-sm font-medium">
+                      <span className="text-green-600 dark:text-green-400">
+                        {formatEuros(entry.cash_bid_cents)}
+                      </span>{' '}
+                      bid +{' '}
+                      <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400">
+                        <ClockIcon />
+                        {formatEuros(entry.waitCreditsCents)} wait credits
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="text-sm font-medium text-green-600 dark:text-green-400">
+                      {formatEuros(entry.cash_bid_cents)}
+                    </span>
+                  )
+                ) : entry.waitCreditsCents > 0 ? (
+                  <span
+                    className="relative inline-flex items-baseline"
+                    data-credit-tooltip
+                    onMouseEnter={() => setHoveredTooltipId(entry.id)}
+                    onMouseLeave={() => setHoveredTooltipId(null)}
+                  >
+                    <button
+                      type="button"
+                      className="flex cursor-help items-baseline gap-1 text-sm font-medium"
+                      onClick={() =>
+                        setPinnedTooltipId((previous) =>
+                          previous === entry.id ? null : entry.id,
+                        )
+                      }
+                      aria-expanded={openTooltipId === entry.id}
+                      aria-label={`Bid breakdown for ${entry.display_name}`}
+                    >
+                      <span className="text-green-600 dark:text-green-400">
+                        {formatEuros(entry.cash_bid_cents)}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-zinc-500 dark:text-zinc-400">
+                        <ClockIcon />
+                        {formatEuros(entry.waitCreditsCents)}
+                      </span>
+                    </button>
+                    {openTooltipId === entry.id && (
+                      <span
+                        role="tooltip"
+                        className="absolute bottom-full right-0 z-10 mb-1 whitespace-nowrap rounded bg-black px-2 py-1 text-xs font-normal text-white dark:bg-zinc-200 dark:text-black"
+                      >
+                        {formatEuros(entry.cash_bid_cents)} bid +{' '}
+                        {formatEuros(entry.waitCreditsCents)} wait credits
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-sm font-medium text-green-600 dark:text-green-400">
+                    {formatEuros(entry.cash_bid_cents)}
+                  </span>
+                )}
               </div>
               <div className="mt-1 flex justify-between pl-8 text-sm text-zinc-500">
                 <span>Party of {entry.party_size}</span>
